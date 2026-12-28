@@ -25,8 +25,10 @@ def ask_token() -> str:
 def shortcut() -> None:
     script = ("$d=[Environment]::GetFolderPath('Desktop');"
               "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\Subject Agent.lnk\");"
-              "$s.TargetPath=$env:APP_START;$s.WorkingDirectory=$env:APP_DIR;$s.WindowStyle=7;$s.Save()")
-    env = {**brain.os.environ, "APP_START": str(brain.ROOT / "start.bat"), "APP_DIR": str(brain.ROOT)}
+              "$s.TargetPath=$env:APP_RUN;$s.Arguments='-m app.desktop';$s.WorkingDirectory=$env:APP_DIR;"
+              "$s.IconLocation=$env:APP_ICON;$s.Save()")
+    env = {**brain.os.environ, "APP_RUN": str(brain.ROOT / ".venv" / "Scripts" / "pythonw.exe"),
+           "APP_DIR": str(brain.ROOT), "APP_ICON": str(brain.ROOT / "static" / "app.ico")}
     subprocess.run(["powershell", "-NoProfile", "-Command", script], env=env, check=True)
 
 

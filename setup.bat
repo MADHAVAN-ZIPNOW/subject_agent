@@ -21,7 +21,7 @@ echo Installing the app's parts...
 .venv\Scripts\python -m pip install -q --disable-pip-version-check -r requirements.txt || goto failed
 .venv\Scripts\python -m app.setup || goto failed
 echo.
-echo Done. Double-click "Subject Agent" on your desktop to start.
+echo Done. Double-click the "Subject Agent" icon on your desktop to open the app.
 pause
 exit /b 0
 

@@ -4,9 +4,10 @@ PhD-level AI colleagues you can chat or talk with, and send into a Microsoft Tea
 
 Needs Windows 10 or 11 with Microsoft Edge. No Docker.
 
-1. Download: green **Code** button on GitHub, then **Download ZIP**, and unzip it.
+1. Unzip `SubjectAgent.zip` (or GitHub: green **Code** button, **Download ZIP**) into a folder you will keep.
 2. Double-click `setup.bat` once. It installs what is needed, asks for your Claude token and adds a desktop icon.
-3. From then on, double-click **Subject Agent** on the desktop. Keep its window open (minimised) while you use the app.
+3. From then on, double-click **Subject Agent** on the desktop. It opens in its own window; closing the window closes the app
+   (an agent already in a meeting stays until you remove it or the meeting ends). Problems are logged in `data/app.log`.
 
 - Claude: `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. A subscription token is for your own use.
 - Hearing: Whisper, on this PC. Voice: Microsoft Edge neural voices, with the built-in Windows voice as backup.
