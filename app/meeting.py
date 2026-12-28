@@ -2,7 +2,6 @@
 import asyncio
 import base64
 import logging
-import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -74,48 +73,56 @@ class Session:
         await inside.wait_for(timeout=600_000)
         self.status, self.detail = "in meeting", ""
 
-    async def _say(self, page, text: str):
-        self.log.append({"who": self.agent["name"], "text": text})
-        # Speak sentence by sentence, preparing the next while one plays, so speaking starts early.
-        parts = [s for s in re.split(r"(?<=[.?!])\s+", text) if s.strip()]
-        upcoming = None
+    async def _say(self, page, sentences):
+        """Speaks sentences as they arrive: the next one is voiced while the current one plays."""
+        entry = {"who": self.agent["name"], "text": ""}
+        self.log.append(entry)
+        ready: asyncio.Queue = asyncio.Queue()
+
+        async def play():
+            while (voicing := await ready.get()) is not None:
+                try:
+                    await page.evaluate("a => window.agentSpeak(a)", base64.b64encode(await voicing).decode())
+                except Exception as e:  # noqa: BLE001 - losing a sentence must not throw the agent out of the meeting
+                    log.warning("could not speak: %s", e)
+                    self.detail = "One sentence could not be spoken; its text is in the log."
+
+        player = asyncio.create_task(play())
         try:
-            for i, part in enumerate(parts):
-                audio = await (upcoming or brain.speak(part, self.agent["voice"]))
-                upcoming = asyncio.create_task(brain.speak(parts[i + 1], self.agent["voice"])) if i + 1 < len(parts) else None
-                await page.evaluate("a => window.agentSpeak(a)", base64.b64encode(audio).decode())
-        except Exception as e:  # noqa: BLE001 - losing one reply must not throw the agent out of the meeting
-            log.warning("could not speak: %s", e)
-            self.detail = "The voice service failed for one reply; its text is in the log."
+            async for sentence in sentences:
+                entry["text"] = f"{entry['text']} {sentence}".strip()
+                ready.put_nowait(asyncio.create_task(brain.speak(sentence, self.agent["voice"])))
         finally:
-            if upcoming:
-                upcoming.cancel()
-                await asyncio.gather(upcoming, return_exceptions=True)
+            ready.put_nowait(None)
+            await player
 
     async def _converse(self, page):
-        history: list[dict] = []
-        hello = (f"Hello, I am {self.agent['name']}, an AI research colleague for {self.agent['subject']}. "
-                 + (f"Say my name, {self.agent['name']}, when you want me." if self.only_when_named else "What shall we dig into?"))
-        await self._say(page, hello)
-        while not self._stop.is_set():
-            next_up = asyncio.create_task(self._heard.get())
-            stopping = asyncio.create_task(self._stop.wait())
-            done, pending = await asyncio.wait({next_up, stopping}, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-            if stopping in done:
-                return
-            text = await brain.hear(base64.b64decode(next_up.result()))
-            if len(text) < 3:
-                continue
-            self.log.append({"who": "Meeting", "text": text})
-            history.append({"role": "meeting", "content": text})
-            if self.only_when_named and self.agent["name"].split()[0].lower() not in text.lower():
-                continue
-            try:
-                answer = await brain.think(self.agent, history, spoken=True)
-            except Exception as e:  # noqa: BLE001 - one failed answer must not drop the agent out of the meeting
-                self.detail = str(e)[:200]
-                continue
-            history.append({"role": "you", "content": answer})
-            await self._say(page, answer)
+        async def only(text):
+            yield text
+
+        async with brain.Mind(self.agent) as mind:
+            hello = (f"Hello, I am {self.agent['name']}, an AI research colleague for {self.agent['subject']}. "
+                     + (f"Say my name, {self.agent['name']}, when you want me." if self.only_when_named else "What shall we dig into?"))
+            await self._say(page, only(hello))
+            unasked: list[str] = []  # what was said without naming the agent, kept as context for its next answer
+            while not self._stop.is_set():
+                next_up = asyncio.create_task(self._heard.get())
+                stopping = asyncio.create_task(self._stop.wait())
+                done, pending = await asyncio.wait({next_up, stopping}, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                if stopping in done:
+                    return
+                text = await brain.hear(base64.b64decode(next_up.result()))
+                if len(text) < 3:
+                    continue
+                self.log.append({"who": "Meeting", "text": text})
+                unasked = (unasked + [text])[-20:]
+                if self.only_when_named and self.agent["name"].split()[-1].lower() not in text.lower():
+                    continue
+                heard, unasked = "\n".join(unasked), []
+                try:
+                    async with asyncio.timeout(120):
+                        await self._say(page, mind.reply(heard))
+                except Exception as e:  # noqa: BLE001 - one failed answer must not drop the agent out of the meeting
+                    self.detail = str(e)[:200] or "That answer took too long."

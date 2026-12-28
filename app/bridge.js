@@ -1,7 +1,7 @@
 // Runs inside the meeting page before Teams does: the agent's "microphone" is our own audio stream,
 // and whatever the other people say is cut into utterances and handed to Python.
 (() => {
-  let ctx, mouth, ears, speaking = false;
+  let ctx, mouth, ears, listenAgain, speaking = false;
   function setup() {
     if (ctx) return;
     ctx = new AudioContext({ sampleRate: 48000 });
@@ -19,7 +19,7 @@
       if (!chunks.length) chunks = [...before];
       chunks.push(data);
       if (loud) { voiced += seconds; quiet = 0; } else quiet += seconds;
-      if (quiet > 1.3 || chunks.length * seconds > 40) {
+      if (quiet > 0.9 || chunks.length * seconds > 40) {
         if (voiced > 0.5) window.agentHeard?.(wav(chunks));
         chunks = []; voiced = quiet = 0;
       }
@@ -70,8 +70,9 @@
     const source = ctx.createBufferSource();
     source.buffer = await ctx.decodeAudioData(bytes.buffer);
     source.connect(mouth);
+    clearTimeout(listenAgain);
     speaking = true;
     await new Promise(done => { source.onended = done; source.start(); });
-    setTimeout(() => { speaking = false; }, 600);
+    listenAgain = setTimeout(() => { speaking = false; }, 600);
   };
 })();
