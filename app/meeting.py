@@ -1,9 +1,8 @@
 """An agent joins a Teams meeting as a named guest in a browser on this PC, listens, and answers aloud."""
 import asyncio
 import base64
-import json
+import contextlib
 import logging
-import tempfile
 import re
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -15,6 +14,7 @@ from app import brain
 
 log = logging.getLogger("meeting")
 BRIDGE = Path(__file__).with_name("bridge.js")
+HANGUP = '#hangup-button, [data-tid="hangup-main-call"], button[aria-label*="Leave" i]'
 TEAMS_HOSTS = {"teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"}
 
 
@@ -32,26 +32,20 @@ def named(text: str, name: str) -> bool:
 
 
 def web_link(link: str) -> str:
-    """Ask Teams to go straight to the browser version instead of offering to open the desktop app."""
+    """Go straight to the web meeting screen, skipping the page that offers to open the desktop app."""
     url = urlsplit(link)
     if url.hostname not in TEAMS_HOSTS:
         return link
     query = dict(parse_qsl(url.query, keep_blank_values=True))
+    if url.hostname != "teams.live.com" and url.path.startswith(("/l/meetup-join/", "/meet/")):
+        query["anon"] = "true"
+        return f"https://{url.netloc}/v2/?meetingjoin=true#{url.path}?{urlencode(query)}"
     query.update(msLaunch="false", suppressPrompt="true", directDl="true")
     return urlunsplit(url._replace(query=urlencode(query)))
 
 
-def quiet_profile(folder: str) -> str:
-    """A throwaway browser profile that silently ignores "open in the Teams app" requests."""
-    default = Path(folder) / "Default"
-    default.mkdir(parents=True, exist_ok=True)
-    (default / "Preferences").write_text(json.dumps(
-        {"protocol_handler": {"excluded_schemes": {"msteams": True, "ms-teams": True}}}), encoding="utf-8")
-    return folder
-
-
 class Session:
-    def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = False):
+    def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = True):
         self.id, self.agent, self.link, self.only_when_named, self.headless = sid, agent, link, only_when_named, headless
         self.status, self.detail, self.log = "starting", "", []
         self.hearing = "no meeting sound has reached the agent yet"
@@ -61,7 +55,7 @@ class Session:
         self.task = asyncio.create_task(self._run())
 
     def view(self) -> dict:
-        return {"id": self.id, "agent": self.agent["name"], "agentId": self.agent["id"], "status": self.status,
+        return {"id": self.id, "agent": self.agent["name"], "agentId": self.agent["id"], "status": self.status, "link": self.link,
                 "detail": self.detail or (self.hearing if self.status == "in meeting" else ""), "log": self.log[-30:]}
 
     def stop(self):
@@ -76,24 +70,33 @@ class Session:
 
     async def _run(self):
         try:
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-                async with async_playwright() as p:
-                  context = await p.chromium.launch_persistent_context(quiet_profile(profile), channel="msedge",
-                      headless=self.headless, permissions=["microphone", "camera"], bypass_csp=True, args=[
-                      "--use-fake-ui-for-media-stream", "--mute-audio",  # never play the meeting out of this PC's speakers "--use-fake-device-for-media-stream",
-                      "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling"])
-                  try:
-                      await context.add_init_script(path=str(BRIDGE))
-                      page = context.pages[0] if context.pages else await context.new_page()
-                      await page.expose_function("agentHeard", self._heard.put_nowait)
-                      await page.expose_function("agentStats", self._stats)
-                      await page.expose_function("agentInterrupted", self._interrupt)
-                      page.on("close", lambda _: self._stop.set())
-                      await page.goto(web_link(self.link), wait_until="domcontentloaded", timeout=60_000)
-                      await self._join(page)
-                      await self._converse(page)
-                  finally:
-                      await context.close()
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(channel="msedge", headless=self.headless, args=[
+                    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",  # never this PC's microphone
+                    "--mute-audio",  # never play the meeting out of this PC's speakers
+                    "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling"])
+                try:
+                    # A private context: otherwise Edge signs in with the Windows account and joins as that person.
+                    major = browser.version.split(".")[0]
+                    context = await browser.new_context(
+                        permissions=["microphone", "camera"], bypass_csp=True,
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                                   f"Chrome/{major}.0.0.0 Safari/537.36 Edg/{major}.0.0.0")
+                    await context.add_init_script(path=str(BRIDGE))
+                    page = await context.new_page()
+                    await page.expose_function("agentHeard", self._heard.put_nowait)
+                    await page.expose_function("agentStats", self._stats)
+                    await page.expose_function("agentInterrupted", self._interrupt)
+                    page.on("close", lambda _: self._stop.set())
+                    await page.goto(web_link(self.link), wait_until="domcontentloaded", timeout=60_000)
+                    await self._join(page)
+                    await self._converse(page)
+                    # hang up properly, so the agent disappears from the meeting at once
+                    with contextlib.suppress(Exception):
+                        await page.locator(HANGUP).first.click(timeout=3000)
+                        await page.wait_for_timeout(1000)
+                finally:
+                    await browser.close()
             self.status, self.detail = "left", ""
         except Exception as e:  # noqa: BLE001 - shown to the user on the session card
             log.exception("meeting session failed")
@@ -110,7 +113,7 @@ class Session:
         await name.fill(f"{self.agent['name']} (AI)", timeout=60_000)
         await page.locator('[data-tid="prejoin-join-button"], button:has-text("Join now")').first.click(timeout=30_000)
         self.status, self.detail = "lobby", "If asked, admit the agent from the meeting lobby."
-        inside = page.locator('#hangup-button, [data-tid="hangup-main-call"], button[aria-label*="Leave" i]').first
+        inside = page.locator(HANGUP).first
         await inside.wait_for(timeout=600_000)
         self.status, self.detail = "in meeting", ""
 

@@ -29,7 +29,13 @@ h1 em { font-style: normal; background: linear-gradient(90deg, var(--red), var(-
 .check input { width: auto; accent-color: var(--green); }
 #error { color: var(--red); min-height: 22px; margin-top: 8px; }
 .session { display: flex; align-items: center; gap: 12px; text-align: left; border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; margin-top: 8px; background: #fff; animation: rise .4s both; }
-.session small { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session .info { flex: 1; min-width: 0; }
+.session small, .session a { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session small { display: block; }
+.link { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.link a { min-width: 0; color: var(--green); }
+.link button { flex: none; padding: 1px 10px; font-size: 12px; }
+.session .leave { flex: none; background: var(--red); border-color: var(--red); color: #fff; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--sand); animation: blink 1.2s infinite; }
 .in-meeting .dot { background: var(--green); }
 .failed .dot, .left .dot { background: var(--red); animation: none; }

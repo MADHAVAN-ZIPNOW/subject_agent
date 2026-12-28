@@ -107,10 +107,19 @@ $('#mic').onclick = () => {
 
 async function refreshSessions() {
   const list = await api('sessions').catch(() => []);
-  $('#sessions').replaceChildren(...list.map(s => el('div', { className: 'session ' + s.status.replace(' ', '-') },
-    el('span', { className: 'dot' }), el('strong', {}, s.agent), el('span', {}, s.status),
-    el('small', { title: s.log.map(l => `${l.who}: ${l.text}`).join('\n') }, s.status === 'in meeting' ? [s.detail, s.log.at(-1)?.text].filter(Boolean).join(' · ') : s.detail),
-    el('button', { onclick: async () => { await api('sessions/' + s.id, 'DELETE'); refreshSessions(); } }, ['left', 'failed'].includes(s.status) ? 'Clear' : 'Remove'))));
+  $('#sessions').replaceChildren(...list.map(s => {
+    const over = ['left', 'failed'].includes(s.status);
+    return el('div', { className: 'session ' + s.status.replace(' ', '-') },
+      el('span', { className: 'dot' }),
+      el('div', { className: 'info' },
+        el('div', {}, el('strong', {}, s.agent), ' · ', s.status),
+        el('div', { className: 'link' },
+          el('a', { href: s.link, target: '_blank', rel: 'noopener', title: s.link }, s.link),
+          el('button', { onclick: e => { navigator.clipboard.writeText(s.link); e.target.textContent = 'Copied'; } }, 'Copy')),
+        el('small', { title: s.log.map(l => `${l.who}: ${l.text}`).join('\n') }, s.status === 'in meeting' ? [s.detail, s.log.at(-1)?.text].filter(Boolean).join(' · ') : s.detail)),
+      el('button', { className: over ? '' : 'leave', onclick: async () => { await api('sessions/' + s.id, 'DELETE'); refreshSessions(); } },
+        over ? 'Clear' : s.status === 'in meeting' ? 'Leave meeting' : 'Cancel'));
+  }));
 }
 
 if ($('#join')) $('#join').onsubmit = async e => {
