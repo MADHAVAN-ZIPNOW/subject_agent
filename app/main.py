@@ -77,14 +77,55 @@ class SayIn(BaseModel):
     voice: str = "en-US-AndrewNeural"
 
 
+def database():
+    """Postgres when DATABASE_URL is set (kept across restarts and shared with the hosted copy), else a local file."""
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        return None
+    import psycopg
+    db = psycopg.connect(url, connect_timeout=15)
+    db.execute("create table if not exists subject_agents (position serial, id text primary key, data jsonb not null)")
+    return db
+
+
+def read() -> list[dict] | None:
+    if db := database():
+        with db:
+            return [row[0] for row in db.execute("select data from subject_agents order by position")] or None
+    return json.loads(STORE.read_text(encoding="utf-8")) if STORE.exists() else None
+
+
 def load() -> list[dict]:
-    if not STORE.exists():
-        save([{"id": uuid.uuid4().hex, "name": n, "subject": s, "voice": v, "model": "claude-sonnet-5-6", "notes": ""}
-              for n, s, v in STARTERS])
-    return json.loads(STORE.read_text(encoding="utf-8"))
+    agents = read()
+    if agents is None:
+        agents = [{"id": uuid.uuid4().hex, "name": n, "subject": s, "voice": v, "model": "claude-sonnet-5-6", "notes": ""}
+                  for n, s, v in STARTERS]
+        for agent in agents:
+            put(agent)
+    return agents
 
 
-def save(agents: list[dict]):
+def put(agent: dict):
+    if db := database():
+        from psycopg.types.json import Jsonb
+        with db:
+            db.execute("insert into subject_agents (id, data) values (%s, %s) on conflict (id) do update set data = excluded.data",
+                       (agent["id"], Jsonb(agent)))
+        return
+    agents = read() or []
+    known = any(a["id"] == agent["id"] for a in agents)
+    write_file([agent if a["id"] == agent["id"] else a for a in agents] if known else agents + [agent])
+
+
+def remove(agent_id: str):
+    if db := database():
+        with db:
+            db.execute("delete from subject_agents where id = %s", (agent_id,))
+        return
+    write_file([a for a in read() or [] if a["id"] != agent_id])
+
+
+def write_file(agents: list[dict]):
     STORE.parent.mkdir(exist_ok=True)
     tmp = STORE.with_suffix(".tmp")
     tmp.write_text(json.dumps(agents, indent=1), encoding="utf-8")
@@ -112,7 +153,7 @@ def state():
 @app.post("/api/agents")
 def create(body: AgentIn):
     agent = {"id": uuid.uuid4().hex, **check(body)}
-    save(load() + [agent])
+    put(agent)
     return agent
 
 
@@ -120,14 +161,14 @@ def create(body: AgentIn):
 def update(agent_id: str, body: AgentIn):
     find(agent_id)
     agent = {"id": agent_id, **check(body)}
-    save([agent if a["id"] == agent_id else a for a in load()])
+    put(agent)
     return agent
 
 
 @app.delete("/api/agents/{agent_id}")
 def delete(agent_id: str):
     find(agent_id)
-    save([a for a in load() if a["id"] != agent_id])
+    remove(agent_id)
     return {}
 
 

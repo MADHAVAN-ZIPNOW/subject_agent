@@ -8,3 +8,4 @@ ctranslate2==4.6.0
 av==15.1.0
 setuptools<70
 playwright
+psycopg[binary]

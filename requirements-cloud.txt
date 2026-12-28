@@ -3,3 +3,4 @@ uvicorn
 claude-agent-sdk==0.2.205
 edge-tts==7.4.3
 httpx
+psycopg[binary]
