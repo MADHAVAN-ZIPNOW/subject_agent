@@ -73,3 +73,23 @@ textarea { resize: vertical; }
 @media (max-width: 700px) { #join, #form { grid-template-columns: 1fr; } #ask { flex-wrap: wrap; } .session small { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 @media (min-width: 701px) { #join .check { order: 1; } }
+/* profile */
+.bar { display: flex; align-items: center; gap: 12px; }
+#profile { width: 42px; height: 42px; padding: 0; border: 0; color: #fff; font-weight: 700; background: radial-gradient(circle at 32% 28%, var(--sand), var(--green) 60%, var(--black)); }
+#account { position: fixed; inset: 70px clamp(16px, 5vw, 64px) auto auto; margin: 0; width: 270px; padding: 16px; border: 1px solid var(--line); border-radius: 18px; color: var(--black); box-shadow: 0 24px 60px rgb(18 17 16 / .16); }
+#account:popover-open { display: flex; flex-direction: column; gap: 2px; animation: rise .2s both; }
+#account small { color: var(--muted); overflow-wrap: anywhere; }
+#logout { margin-top: 12px; padding: 9px; text-align: center; border: 1px solid var(--line); border-radius: 12px; color: var(--red); font-weight: 600; text-decoration: none; }
+#logout:hover { background: #fbf0f1; }
+/* dropdowns */
+button.select { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; width: 100%; border-radius: 12px; padding: 10px 14px; font-weight: 500; text-align: left; overflow: hidden; white-space: nowrap; }
+button.select:hover { border-color: var(--sand); }
+button.select::after { content: ""; flex: none; width: 7px; height: 7px; margin-top: -4px; border: solid var(--sand); border-width: 0 2px 2px 0; rotate: 45deg; }
+.menu { position: fixed; margin: 0; padding: 6px; max-height: min(360px, 70dvh); overflow-y: auto; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: var(--black); box-shadow: 0 24px 60px rgb(18 17 16 / .16); }
+.menu:popover-open { animation: rise .18s both; }
+.menu button { display: flex; justify-content: space-between; gap: 24px; width: 100%; border: 0; border-radius: 10px; padding: 9px 12px; text-align: left; font-weight: 500; }
+.menu button:hover, .menu button:focus-visible { background: var(--sand-soft); outline: 0; transform: none; box-shadow: none; }
+.menu button[aria-selected=true] { color: var(--green); font-weight: 700; }
+.menu button[aria-selected=true]::after { content: "\2713"; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 4px 12px; font-size: 12px; font-weight: 500; background: var(--sand-soft); }

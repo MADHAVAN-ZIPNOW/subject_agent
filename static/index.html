@@ -9,7 +9,14 @@
 <body>
   <header>
     <div class="brand"><span class="mark"></span>Subject Agent</div>
-    <button id="new" class="primary">+ New agent</button>
+    <div class="bar">
+      <button id="new" class="primary">+ New agent</button>
+      <button id="profile" popovertarget="account" aria-label="Your profile"></button>
+    </div>
+    <div id="account" popover>
+      <strong id="me"></strong><small id="mail"></small>
+      <a id="logout" href="/auth/logout">Sign out</a>
+    </div>
   </header>
   <main>
     <section class="hero">
@@ -31,8 +38,8 @@
     <form id="form">
       <h2 id="heading">New agent</h2>
       <label>Name<span class="row"><input name="name" required minlength="2" maxlength="40"><button type="button" id="suggest">Suggest</button></span></label>
-      <label>Subject<input name="subject" required minlength="2" maxlength="80" list="subjects" placeholder="Physics, Maths, Chemistry, anything"></label>
-      <datalist id="subjects"><option>Physics</option><option>Mathematics</option><option>Chemistry</option><option>Biology</option><option>Computer science</option><option>Economics</option></datalist>
+      <label>Subject<input name="subject" required minlength="2" maxlength="80" placeholder="Physics, Maths, Chemistry, anything"></label>
+      <div id="subjects" class="chips wide"></div>
       <label>Voice<select name="voice"></select></label>
       <label>Thinking<select name="model"></select></label>
       <label class="wide">Research material (optional: paste a paper or your notes)<textarea name="notes" rows="4" maxlength="60000"></textarea></label>
@@ -50,6 +57,7 @@
       <button class="primary">Send</button>
     </form>
   </dialog>
+  <script src="dropdown.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

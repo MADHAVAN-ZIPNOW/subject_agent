@@ -146,8 +146,8 @@ def check(body: AgentIn) -> dict:
 
 
 @app.get("/api/state")
-def state():
-    return {"agents": load(), "voices": brain.VOICES, "models": brain.MODELS, "meetings": not CLOUD}
+def state(request: Request):
+    return {"user": auth.profile_of(request) if CLOUD else None, "agents": load(), "voices": brain.VOICES, "models": brain.MODELS, "meetings": not CLOUD}
 
 
 @app.post("/api/agents")

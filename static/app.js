@@ -16,11 +16,19 @@ async function api(path, method = 'GET', body) {
   return json;
 }
 
-async function load() {
-  data = await api('state');
+function showProfile(user) {
+  const name = user?.name || 'This PC';
+  $('#profile').textContent = name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  $('#me').textContent = name;
+  $('#mail').textContent = user?.email || 'No sign-in is needed on your own computer.';
+  $('#logout').hidden = !user;
+}
+
+async function load(state) {
+  data = state || await api('state');
+  showProfile(data.user);
   if (!data.meetings) {
     $('#join').replaceWith(Object.assign(document.createElement('p'), { textContent: 'Meetings run from the app on your own PC. Here you can chat and speak with your agents.' }));
-    $('#new').after(Object.assign(document.createElement('a'), { href: '/auth/logout', textContent: 'Sign out' }));
     document.querySelector('.hero > p').textContent = 'Pick an agent and talk.';
   }
   $('#agents').replaceChildren(...data.agents.map((a, i) => el('article', { className: `agent tone${i % 3}`, style: `--i:${i}` },
@@ -30,6 +38,7 @@ async function load() {
       el('button', { className: 'primary', onclick: () => talk(a) }, 'Talk'),
       el('button', { onclick: () => edit(a) }, 'Edit')))));
   $('#join select')?.replaceChildren(...data.agents.map(a => el('option', { value: a.id }, `${a.name} · ${a.subject}`)));
+  syncDropdowns();
 }
 
 function edit(agent) {
@@ -38,6 +47,7 @@ function edit(agent) {
   $('#heading').textContent = agent ? 'Edit agent' : 'New agent';
   $('#delete').hidden = !agent;
   if (agent) for (const key of ['name', 'subject', 'voice', 'model', 'notes']) form.elements[key].value = agent[key];
+  syncDropdowns();
   $('#editor').showModal();
 }
 
@@ -131,6 +141,12 @@ $('#cancel').onclick = () => $('#editor').close();
 $('#close').onclick = () => $('#talk').close();
 $('#talk').onclose = () => player.pause();
 
-api('state').then(d => { for (const key of ['voices', 'models']) form.elements[key.slice(0, -1)].replaceChildren(...Object.entries(d[key]).map(([v, t]) => el('option', { value: v }, t))); load(); });
+$('#subjects').replaceChildren(...['Physics', 'Mathematics', 'Chemistry', 'Biology', 'Computer science', 'Economics'].map(s =>
+  el('button', { type: 'button', onclick: () => { form.elements.subject.value = s; } }, s)));
+api('state').then(async d => {
+  for (const key of ['voices', 'models']) form.elements[key.slice(0, -1)].replaceChildren(...Object.entries(d[key]).map(([v, t]) => el('option', { value: v }, t)));
+  await load(d); // removes the meeting form on the hosted copy, so menus are attached afterwards
+  document.querySelectorAll('select').forEach(dropdown);
+});
 refreshSessions();
 setInterval(refreshSessions, 2000);

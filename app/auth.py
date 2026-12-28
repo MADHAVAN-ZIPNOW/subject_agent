@@ -50,6 +50,14 @@ def user_of(request: Request) -> str | None:
     return session["email"] if session and session["email"] in allowed() else None
 
 
+def profile_of(request: Request) -> dict | None:
+    email = user_of(request)
+    if not email:
+        return None
+    name = unseal("session", request.cookies.get("session", "")).get("name")
+    return {"email": email, "name": name or " ".join(w.capitalize() for w in email.split("@")[0].split("."))}
+
+
 def _authority() -> str:
     return f"https://login.microsoftonline.com/{_env('AZURE_TENANT_ID')}/oauth2/v2.0"
 
@@ -100,7 +108,7 @@ async def callback(request: Request, code: str = "", state: str = ""):
     if email not in allowed():
         return RedirectResponse("/signin.html?error=denied", 302)
     response = RedirectResponse("/", 302)
-    _cookie(response, "session", seal("session", {"email": email}, 30 * 86400), 30 * 86400)
+    _cookie(response, "session", seal("session", {"email": email, "name": str(claims.get("name", ""))[:60]}, 30 * 86400), 30 * 86400)
     response.delete_cookie("flow")
     return response
 
