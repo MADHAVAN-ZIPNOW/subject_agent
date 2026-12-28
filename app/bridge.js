@@ -1,0 +1,77 @@
+// Runs inside the meeting page before Teams does: the agent's "microphone" is our own audio stream,
+// and whatever the other people say is cut into utterances and handed to Python.
+(() => {
+  let ctx, mouth, ears, speaking = false;
+  function setup() {
+    if (ctx) return;
+    ctx = new AudioContext({ sampleRate: 48000 });
+    mouth = ctx.createMediaStreamDestination();
+    ears = ctx.createScriptProcessor(4096, 1, 1);
+    const silent = ctx.createGain(); silent.gain.value = 0;
+    ears.connect(silent).connect(ctx.destination);
+    let chunks = [], quiet = 0, voiced = 0, before = [];
+    ears.onaudioprocess = e => {
+      const data = new Float32Array(e.inputBuffer.getChannelData(0));
+      const loud = Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length) > 0.012;
+      const seconds = data.length / ctx.sampleRate;
+      if (speaking) { chunks = []; voiced = quiet = 0; return; }
+      if (!chunks.length && !loud) { before = [data]; return; }
+      if (!chunks.length) chunks = [...before];
+      chunks.push(data);
+      if (loud) { voiced += seconds; quiet = 0; } else quiet += seconds;
+      if (quiet > 1.3 || chunks.length * seconds > 40) {
+        if (voiced > 0.5) window.agentHeard?.(wav(chunks));
+        chunks = []; voiced = quiet = 0;
+      }
+    };
+  }
+  // 16 kHz mono WAV, base64.
+  function wav(chunks) {
+    const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+    chunks.reduce((at, c) => { all.set(c, at); return at + c.length; }, 0);
+    const step = ctx.sampleRate / 16000, n = Math.floor(all.length / step);
+    const view = new DataView(new ArrayBuffer(44 + n * 2));
+    const tag = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    tag(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); tag(8, 'WAVE'); tag(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    tag(36, 'data'); view.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, all[Math.floor(i * step)])) * 32767, true);
+    let text = ''; const bytes = new Uint8Array(view.buffer);
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    return btoa(text);
+  }
+
+  const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async constraints => {
+    if (!constraints?.audio) return original(constraints);
+    setup(); await ctx.resume();
+    return new MediaStream(mouth.stream.getAudioTracks().map(t => t.clone()));
+  };
+
+  const Peer = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Peer {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('track', event => {
+        if (event.track.kind !== 'audio') return;
+        setup(); ctx.resume();
+        const stream = new MediaStream([event.track]);
+        // Chrome only feeds remote audio into Web Audio once a media element is playing it.
+        const sink = new Audio(); sink.muted = true; sink.srcObject = stream; sink.play().catch(() => {});
+        ctx.createMediaStreamSource(stream).connect(ears);
+      });
+    }
+  };
+
+  window.agentSpeak = async base64 => {
+    setup(); await ctx.resume();
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const source = ctx.createBufferSource();
+    source.buffer = await ctx.decodeAudioData(bytes.buffer);
+    source.connect(mouth);
+    speaking = true;
+    await new Promise(done => { source.onended = done; source.start(); });
+    setTimeout(() => { speaking = false; }, 600);
+  };
+})();

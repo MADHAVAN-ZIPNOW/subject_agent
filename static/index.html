@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subject Agent</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="mark"></span>Subject Agent</div>
+    <button id="new" class="primary">+ New agent</button>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Your <em>PhD&#8209;level</em> colleague,<br>in every meeting.</h1>
+      <p>Pick an agent, paste a Teams link, and talk.</p>
+      <form id="join">
+        <select name="agent_id" aria-label="Agent"></select>
+        <input name="link" type="url" required placeholder="Paste the Teams meeting link">
+        <label class="check"><input type="checkbox" name="only_when_named"> Answer only when named</label>
+        <button class="primary">Send to meeting</button>
+      </form>
+      <p id="error" role="alert"></p>
+      <div id="sessions"></div>
+    </section>
+    <section id="agents" aria-label="Agents"></section>
+  </main>
+
+  <dialog id="editor">
+    <form id="form">
+      <h2 id="heading">New agent</h2>
+      <label>Name<span class="row"><input name="name" required minlength="2" maxlength="40"><button type="button" id="suggest">Suggest</button></span></label>
+      <label>Subject<input name="subject" required minlength="2" maxlength="80" list="subjects" placeholder="Physics, Maths, Chemistry, anything"></label>
+      <datalist id="subjects"><option>Physics</option><option>Mathematics</option><option>Chemistry</option><option>Biology</option><option>Computer science</option><option>Economics</option></datalist>
+      <label>Voice<select name="voice"></select></label>
+      <label>Thinking<select name="model"></select></label>
+      <label class="wide">Research material (optional: paste a paper or your notes)<textarea name="notes" rows="4" maxlength="60000"></textarea></label>
+      <div class="actions wide"><button type="button" id="delete" class="danger">Delete</button><button type="button" id="cancel">Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="talk">
+    <div class="head"><span id="orb" class="orb"></span><div><h2 id="who"></h2><small id="what"></small></div><button id="close">Close</button></div>
+    <div id="messages"></div>
+    <form id="ask">
+      <button type="button" id="mic" title="Speak">&#127908;</button>
+      <input name="text" placeholder="Ask something deep..." autocomplete="off" required>
+      <label class="check"><input type="checkbox" id="aloud"> Read aloud</label>
+      <button class="primary">Send</button>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+claude-agent-sdk
+edge-tts
+faster-whisper==1.2.1
+# newer ctranslate2 crashes on this PC and newer av breaks faster-whisper
+ctranslate2==4.6.0
+av==15.1.0
+setuptools<70
+playwright
