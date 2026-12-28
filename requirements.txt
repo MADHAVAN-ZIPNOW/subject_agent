@@ -1,6 +1,7 @@
 fastapi
 uvicorn
 claude-agent-sdk
+httpx
 edge-tts
 faster-whisper==1.2.1
 # newer ctranslate2 crashes on this PC and newer av breaks faster-whisper
