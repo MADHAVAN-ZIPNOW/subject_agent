@@ -18,13 +18,18 @@ async function api(path, method = 'GET', body) {
 
 async function load() {
   data = await api('state');
+  if (!data.meetings) {
+    $('#join').replaceWith(Object.assign(document.createElement('p'), { textContent: 'Meetings run from the app on your own PC. Here you can chat and speak with your agents.' }));
+    $('#new').after(Object.assign(document.createElement('a'), { href: '/auth/logout', textContent: 'Sign out' }));
+    document.querySelector('.hero > p').textContent = 'Pick an agent and talk.';
+  }
   $('#agents').replaceChildren(...data.agents.map((a, i) => el('article', { className: `agent tone${i % 3}`, style: `--i:${i}` },
     el('span', { className: 'orb' }, a.name.replace(/^Dr\.?\s*/i, '')[0] || 'A'),
     el('h3', {}, a.name), el('p', {}, a.subject), el('small', {}, `${data.voices[a.voice]} · ${data.models[a.model]}`),
     el('div', { className: 'actions' },
       el('button', { className: 'primary', onclick: () => talk(a) }, 'Talk'),
       el('button', { onclick: () => edit(a) }, 'Edit')))));
-  $('#join select').replaceChildren(...data.agents.map(a => el('option', { value: a.id }, `${a.name} · ${a.subject}`)));
+  $('#join select')?.replaceChildren(...data.agents.map(a => el('option', { value: a.id }, `${a.name} · ${a.subject}`)));
 }
 
 function edit(agent) {
@@ -98,7 +103,7 @@ async function refreshSessions() {
     el('button', { onclick: async () => { await api('sessions/' + s.id, 'DELETE'); refreshSessions(); } }, ['left', 'failed'].includes(s.status) ? 'Clear' : 'Remove'))));
 }
 
-$('#join').onsubmit = async e => {
+if ($('#join')) $('#join').onsubmit = async e => {
   e.preventDefault();
   const f = e.target.elements;
   $('#error').textContent = '';

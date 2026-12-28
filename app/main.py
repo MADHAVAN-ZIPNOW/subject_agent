@@ -1,15 +1,21 @@
 import asyncio
 import json
+import os
 import uuid
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import brain
-from app.meeting import Session, check_link
+from app import auth, brain
+
+# On a hosting service: chat only, behind Microsoft sign-in. Meetings need a browser on your own PC.
+CLOUD = bool(os.getenv("RENDER") or os.getenv("CLOUD"))
+if not CLOUD:
+    from app.meeting import Session, check_link
 
 ROOT = Path(__file__).resolve().parent.parent
 STORE = ROOT / "data" / "agents.json"
@@ -18,18 +24,34 @@ STARTERS = [("Dr. Arya", "Physics", "en-US-AvaNeural"), ("Dr. Kavin", "Mathemati
             ("Dr. Meera", "Chemistry", "en-IN-NeerjaNeural")]
 
 app = FastAPI(title="Subject Agent", docs_url=None, openapi_url=None)
-sessions: dict[str, Session] = {}
+sessions: dict = {}
 
 
 @app.middleware("http")
-async def local_only(request: Request, call_next):
-    """This app spends your Claude account and opens a browser, so only your own pages on this PC may call it."""
-    origin = request.headers.get("origin")
-    if request.url.hostname not in LOCAL_HOSTS or (origin and origin != f"http://{request.headers.get('host')}"):
+async def guard(request: Request, call_next):
+    """This app spends your Claude account: only your own pages (on this PC) or a signed-in, allowed person may call it."""
+    origin, path = request.headers.get("origin"), request.url.path
+    if origin and urlsplit(origin).netloc != request.headers.get("host"):
+        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+    if not CLOUD and request.url.hostname not in LOCAL_HOSTS:
         return JSONResponse({"detail": "Local use only."}, 403)
+    if CLOUD and not (path.startswith("/auth/") or path in ("/signin.html", "/signin.js", "/styles.css", "/health")):
+        if not auth.user_of(request):
+            if path.startswith("/api/"):
+                return JSONResponse({"detail": "Please sign in."}, 401)
+            return RedirectResponse("/signin.html", 302)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "DENY"
     return response
+
+
+app.include_router(auth.router)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
 
 class AgentIn(BaseModel):
@@ -47,7 +69,7 @@ class ChatIn(BaseModel):
 class JoinIn(BaseModel):
     agent_id: str
     link: str = Field(max_length=2000)
-    only_when_named: bool = False
+    only_when_named: bool = True
 
 
 class SayIn(BaseModel):
@@ -84,7 +106,7 @@ def check(body: AgentIn) -> dict:
 
 @app.get("/api/state")
 def state():
-    return {"agents": load(), "voices": brain.VOICES, "models": brain.MODELS}
+    return {"agents": load(), "voices": brain.VOICES, "models": brain.MODELS, "meetings": not CLOUD}
 
 
 @app.post("/api/agents")
@@ -131,6 +153,8 @@ def list_sessions():
 
 @app.post("/api/sessions")
 async def join(body: JoinIn):
+    if CLOUD:
+        raise HTTPException(400, "Meetings work only in the copy running on your own PC.")
     try:
         link = check_link(body.link)
     except ValueError as e:

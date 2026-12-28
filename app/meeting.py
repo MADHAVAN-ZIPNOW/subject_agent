@@ -1,9 +1,13 @@
 """An agent joins a Teams meeting as a named guest in a browser on this PC, listens, and answers aloud."""
 import asyncio
 import base64
+import json
 import logging
+import tempfile
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from playwright.async_api import async_playwright
 
@@ -21,11 +25,37 @@ def check_link(link: str) -> str:
     return link.strip()
 
 
+def named(text: str, name: str) -> bool:
+    """Was the agent called? Speech recognition often bends names (Arya, Aria, area), so near matches count."""
+    key = name.split()[-1].lower()
+    return any(SequenceMatcher(None, word, key).ratio() >= 0.7 for word in re.findall(r"[a-z]+", text.lower()))
+
+
+def web_link(link: str) -> str:
+    """Ask Teams to go straight to the browser version instead of offering to open the desktop app."""
+    url = urlsplit(link)
+    if url.hostname not in TEAMS_HOSTS:
+        return link
+    query = dict(parse_qsl(url.query, keep_blank_values=True))
+    query.update(msLaunch="false", suppressPrompt="true", directDl="true")
+    return urlunsplit(url._replace(query=urlencode(query)))
+
+
+def quiet_profile(folder: str) -> str:
+    """A throwaway browser profile that silently ignores "open in the Teams app" requests."""
+    default = Path(folder) / "Default"
+    default.mkdir(parents=True, exist_ok=True)
+    (default / "Preferences").write_text(json.dumps(
+        {"protocol_handler": {"excluded_schemes": {"msteams": True, "ms-teams": True}}}), encoding="utf-8")
+    return folder
+
+
 class Session:
     def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = False):
         self.id, self.agent, self.link, self.only_when_named, self.headless = sid, agent, link, only_when_named, headless
         self.status, self.detail, self.log = "starting", "", []
         self.hearing = "no meeting sound has reached the agent yet"
+        self._interrupted = False
         self._heard: asyncio.Queue[str] = asyncio.Queue()
         self._stop = asyncio.Event()
         self.task = asyncio.create_task(self._run())
@@ -41,24 +71,29 @@ class Session:
         self.hearing = f"listening: {streams} audio stream(s), loudest level {peak:.3f}"
         log.warning("hearing %s: %s streams, peak %.3f", self.agent["name"], streams, peak)
 
+    def _interrupt(self):
+        self._interrupted = True
+
     async def _run(self):
         try:
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(channel="msedge", headless=self.headless, args=[
-                    "--use-fake-ui-for-media-stream", "--mute-audio",  # never play the meeting out of this PC's speakers "--use-fake-device-for-media-stream",
-                    "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling"])
-                try:
-                    context = await browser.new_context(permissions=["microphone"], bypass_csp=True)
-                    await context.add_init_script(path=str(BRIDGE))
-                    page = await context.new_page()
-                    await page.expose_function("agentHeard", self._heard.put_nowait)
-                    await page.expose_function("agentStats", self._stats)
-                    page.on("close", lambda _: self._stop.set())
-                    await page.goto(self.link, wait_until="domcontentloaded", timeout=60_000)
-                    await self._join(page)
-                    await self._converse(page)
-                finally:
-                    await browser.close()
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+                async with async_playwright() as p:
+                  context = await p.chromium.launch_persistent_context(quiet_profile(profile), channel="msedge",
+                      headless=self.headless, permissions=["microphone", "camera"], bypass_csp=True, args=[
+                      "--use-fake-ui-for-media-stream", "--mute-audio",  # never play the meeting out of this PC's speakers "--use-fake-device-for-media-stream",
+                      "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling"])
+                  try:
+                      await context.add_init_script(path=str(BRIDGE))
+                      page = context.pages[0] if context.pages else await context.new_page()
+                      await page.expose_function("agentHeard", self._heard.put_nowait)
+                      await page.expose_function("agentStats", self._stats)
+                      await page.expose_function("agentInterrupted", self._interrupt)
+                      page.on("close", lambda _: self._stop.set())
+                      await page.goto(web_link(self.link), wait_until="domcontentloaded", timeout=60_000)
+                      await self._join(page)
+                      await self._converse(page)
+                  finally:
+                      await context.close()
             self.status, self.detail = "left", ""
         except Exception as e:  # noqa: BLE001 - shown to the user on the session card
             log.exception("meeting session failed")
@@ -84,9 +119,13 @@ class Session:
         entry = {"who": self.agent["name"], "text": ""}
         self.log.append(entry)
         ready: asyncio.Queue = asyncio.Queue()
+        self._interrupted = False
 
         async def play():
             while (voicing := await ready.get()) is not None:
+                if self._interrupted:  # someone spoke: drop the rest of this answer
+                    voicing.cancel()
+                    continue
                 try:
                     await page.evaluate("a => window.agentSpeak(a)", base64.b64encode(await voicing).decode())
                 except Exception as e:  # noqa: BLE001 - losing a sentence must not throw the agent out of the meeting
@@ -107,8 +146,8 @@ class Session:
             yield text
 
         async with brain.Mind(self.agent) as mind:
-            hello = (f"Hello, I am {self.agent['name']}, an AI research colleague for {self.agent['subject']}. "
-                     + (f"Say my name, {self.agent['name']}, when you want me." if self.only_when_named else "What shall we dig into?"))
+            hello = (f"Hello, {self.agent['name']} here. "
+                     + (f"Say my name, {self.agent['name'].split()[-1]}, when you want me." if self.only_when_named else "What shall we dig into?"))
             await self._say(page, only(hello))
             unasked: list[str] = []  # what was said without naming the agent, kept as context for its next answer
             while not self._stop.is_set():
@@ -119,12 +158,12 @@ class Session:
                     task.cancel()
                 if stopping in done:
                     return
-                text = await brain.hear(base64.b64decode(next_up.result()))
+                text = await brain.hear(base64.b64decode(next_up.result()), f"Talking with {self.agent['name']} about {self.agent['subject']}.")
                 if len(text) < 3:
                     continue
                 self.log.append({"who": "Meeting", "text": text})
                 unasked = (unasked + [text])[-20:]
-                if self.only_when_named and self.agent["name"].split()[-1].lower() not in text.lower():
+                if self.only_when_named and not named(text, self.agent["name"]):
                     continue
                 heard, unasked = "\n".join(unasked), []
                 try:

@@ -1,8 +1,15 @@
 // Runs inside the meeting page before Teams does: the agent's "microphone" is our own audio stream,
 // and whatever the other people say is cut into utterances and handed to Python.
 (() => {
-  let ctx, mouth, ears, listenAgain, speaking = false, streams = 0, peak = 0;
+  let ctx, mouth, ears, listenAgain, speaking = false, streams = 0, peak = 0, playing = null, talkedOver = 0;
   const own = new WeakSet(), seen = new WeakSet();
+  // A copy of our own voice is still our own voice, so copies are remembered too.
+  const cloneTrack = MediaStreamTrack.prototype.clone;
+  MediaStreamTrack.prototype.clone = function () {
+    const copy = cloneTrack.call(this);
+    if (own.has(this)) own.add(copy);
+    return copy;
+  };
   // Listen to every audio track that is not our own voice, however the page receives it.
   function listen(track) {
     if (track.kind !== 'audio' || own.has(track) || seen.has(track)) return;
@@ -19,22 +26,30 @@
     if (ctx) return;
     ctx = new AudioContext({ sampleRate: 48000 });
     mouth = ctx.createMediaStreamDestination();
+    mouth.stream.getTracks().forEach(track => own.add(track));
     ears = ctx.createScriptProcessor(4096, 1, 1);
     const silent = ctx.createGain(); silent.gain.value = 0;
     ears.connect(silent).connect(ctx.destination);
-    let chunks = [], quiet = 0, voiced = 0, before = [];
+    let chunks = [], quiet = 0, voiced = 0, before = [];  // sound collected for the current utterance
     ears.onaudioprocess = e => {
       const data = new Float32Array(e.inputBuffer.getChannelData(0));
       const level = Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);
       peak = Math.max(peak, level);
       const loud = level > 0.012;
       const seconds = data.length / ctx.sampleRate;
-      if (speaking) { chunks = []; voiced = quiet = 0; return; }
+      if (speaking) {
+        // Someone talking over the agent for half a second makes it stop and listen.
+        if (level > 0.03) { talkedOver += seconds; chunks.push(data); } else { talkedOver = 0; chunks = []; }
+        if (talkedOver < 0.45) return;
+        speaking = false; clearTimeout(listenAgain); playing?.stop(); window.agentInterrupted?.();
+        voiced = talkedOver; quiet = 0; talkedOver = 0;
+        return;
+      }
       if (!chunks.length && !loud) { before = [data]; return; }
       if (!chunks.length) chunks = [...before];
       chunks.push(data);
       if (loud) { voiced += seconds; quiet = 0; } else quiet += seconds;
-      if (quiet > 0.9 || chunks.length * seconds > 40) {
+      if (quiet > 1.5 || chunks.length * seconds > 40) {
         if (voiced > 0.5) window.agentHeard?.(wav(chunks));
         chunks = []; voiced = quiet = 0;
       }
@@ -110,8 +125,10 @@
     source.buffer = await ctx.decodeAudioData(bytes.buffer);
     source.connect(mouth);
     clearTimeout(listenAgain);
+    talkedOver = 0;
+    playing = source;
     speaking = true;
     await new Promise(done => { source.onended = done; source.start(); });
-    listenAgain = setTimeout(() => { speaking = false; }, 600);
+    if (speaking) listenAgain = setTimeout(() => { speaking = false; }, 400);
   };
 })();
