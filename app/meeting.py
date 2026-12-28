@@ -44,6 +44,11 @@ def web_link(link: str) -> str:
     return urlunsplit(url._replace(query=urlencode(query)))
 
 
+def guest_name(name: str) -> str:
+    """Teams allows only letters, numbers, spaces and - ' . _ @ in a guest's name (brackets keep "Join now" greyed out)."""
+    return re.sub(r"[^\w .'@-]", "", name).strip() + " - AI"
+
+
 class Session:
     def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = True):
         self.id, self.agent, self.link, self.only_when_named, self.headless = sid, agent, link, only_when_named, headless
@@ -110,7 +115,7 @@ class Session:
         await web.or_(name).first.wait_for(timeout=60_000)
         if await web.is_visible():
             await web.click()
-        await name.fill(f"{self.agent['name']} (AI)", timeout=60_000)
+        await name.fill(guest_name(self.agent["name"]), timeout=60_000)
         await page.locator('[data-tid="prejoin-join-button"], button:has-text("Join now")').first.click(timeout=30_000)
         self.status, self.detail = "lobby", "If asked, admit the agent from the meeting lobby."
         inside = page.locator(HANGUP).first

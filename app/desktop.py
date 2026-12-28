@@ -50,13 +50,15 @@ def serve() -> None:
     server = uvicorn.Server(uvicorn.Config(main.app, host="127.0.0.1", port=PORT))
     thread = threading.Thread(target=server.run)
     thread.start()
-    while not running():
+    restarted = os.environ.pop("SUBJECT_AGENT_RESTARTED", "")
+    while not restarted and not running():
         if not thread.is_alive():
             return
         time.sleep(0.3)
-    window = open_window()
-    if window:
-        window.wait()
+    window = None if restarted else open_window()
+    if window or restarted:
+        if window:
+            window.wait()
         # An open page asks for news every few seconds. Stay while one does, or while an agent is in a meeting.
         while time.monotonic() - seen[0] < 8 or any(not s.task.done() for s in list(main.sessions.values())):
             time.sleep(2)
@@ -65,6 +67,9 @@ def serve() -> None:
 
 
 if __name__ == "__main__":
+    if os.getenv("SUBJECT_AGENT_RESTARTED"):  # the old server is just closing: wait for it to free the port
+        while running():
+            time.sleep(0.3)
     if running():
         open_window()
     elif sys.stdout is None:

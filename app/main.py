@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import threading
 import uuid
 from urllib.parse import urlsplit
 from pathlib import Path
@@ -10,7 +11,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import auth, brain
+from app import auth, brain, update
 
 # On a hosting service: chat only, behind Microsoft sign-in. Meetings need a browser on your own PC.
 CLOUD = bool(os.getenv("RENDER") or os.getenv("CLOUD"))
@@ -77,21 +78,38 @@ class SayIn(BaseModel):
     voice: str = "en-US-AndrewNeural"
 
 
-def database():
-    """Postgres when DATABASE_URL is set (kept across restarts and shared with the hosted copy), else a local file."""
-    url = os.getenv("DATABASE_URL", "").strip()
-    if not url:
-        return None
+_db = None
+_db_lock = threading.Lock()
+
+
+def database_url() -> str:
+    """Postgres when this is set (kept across restarts and shared with the hosted copy), else a local file."""
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def query(sql: str, params: tuple = ()) -> list:
+    """One connection is kept open: opening a new one for every request took seconds."""
+    global _db
     import psycopg
-    db = psycopg.connect(url, connect_timeout=15)
-    db.execute("create table if not exists subject_agents (position serial, id text primary key, data jsonb not null)")
-    return db
+    with _db_lock:
+        for attempt in (1, 2):
+            try:
+                if _db is None:
+                    _db = psycopg.connect(database_url(), connect_timeout=15, autocommit=True)
+                    _db.execute("create table if not exists subject_agents (position serial, id text primary key, data jsonb not null)")
+                cursor = _db.execute(sql, params)
+                return cursor.fetchall() if cursor.description else []
+            except psycopg.OperationalError:  # an idle connection gets closed by the server: open it again once
+                if _db is not None:
+                    _db.close()
+                    _db = None
+                if attempt == 2:
+                    raise
 
 
 def read() -> list[dict] | None:
-    if db := database():
-        with db:
-            return [row[0] for row in db.execute("select data from subject_agents order by position")] or None
+    if database_url():
+        return [row[0] for row in query("select data from subject_agents order by position")] or None
     return json.loads(STORE.read_text(encoding="utf-8")) if STORE.exists() else None
 
 
@@ -106,11 +124,10 @@ def load() -> list[dict]:
 
 
 def put(agent: dict):
-    if db := database():
+    if database_url():
         from psycopg.types.json import Jsonb
-        with db:
-            db.execute("insert into subject_agents (id, data) values (%s, %s) on conflict (id) do update set data = excluded.data",
-                       (agent["id"], Jsonb(agent)))
+        query("insert into subject_agents (id, data) values (%s, %s) on conflict (id) do update set data = excluded.data",
+              (agent["id"], Jsonb(agent)))
         return
     agents = read() or []
     known = any(a["id"] == agent["id"] for a in agents)
@@ -118,9 +135,8 @@ def put(agent: dict):
 
 
 def remove(agent_id: str):
-    if db := database():
-        with db:
-            db.execute("delete from subject_agents where id = %s", (agent_id,))
+    if database_url():
+        query("delete from subject_agents where id = %s", (agent_id,))
         return
     write_file([a for a in read() or [] if a["id"] != agent_id])
 
@@ -185,6 +201,25 @@ async def chat(agent_id: str, body: ChatIn):
 @app.post("/api/say")
 async def say(body: SayIn):
     return Response(await brain.speak(body.text, body.voice), media_type="audio/mpeg")  # browsers sniff the real format (mp3 or wav)
+
+
+@app.get("/api/update")
+def update_check():
+    return {"available": False} if CLOUD else update.check()
+
+
+@app.post("/api/update")
+def update_apply():
+    if CLOUD or not update.check()["available"]:
+        raise HTTPException(400, "There is no update to install.")
+    if any(not s.task.done() for s in sessions.values()):
+        raise HTTPException(409, "An agent is in a meeting. Press Leave meeting first, then update.")
+    try:
+        update.apply()
+    except Exception as e:  # noqa: BLE001 - shown in the update window
+        raise HTTPException(500, f"Update failed: {str(e)[:200]}")
+    update.restart_soon()
+    return {}
 
 
 @app.get("/api/sessions")

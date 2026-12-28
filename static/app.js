@@ -124,13 +124,17 @@ async function refreshSessions() {
 
 if ($('#join')) $('#join').onsubmit = async e => {
   e.preventDefault();
-  const f = e.target.elements;
+  const f = e.target.elements, send = e.submitter || e.target.querySelector('.primary');
   $('#error').textContent = '';
+  send.disabled = true;
+  send.textContent = 'Sending…';
   try {
     await api('sessions', 'POST', { agent_id: f.agent_id.value, link: f.link.value, only_when_named: f.only_when_named.checked });
     f.link.value = '';
-    refreshSessions();
+    await refreshSessions();
   } catch (err) { $('#error').textContent = err.message; }
+  send.disabled = false;
+  send.textContent = 'Send to meeting';
 };
 form.onsubmit = async e => {
   e.preventDefault();
@@ -159,3 +163,30 @@ api('state').then(async d => {
 });
 refreshSessions();
 setInterval(refreshSessions, 2000);
+
+async function lookForUpdate() {
+  const update = await api('update').catch(() => null);
+  if (!update?.available || $('#update').open) return;
+  $('#notes').textContent = update.notes;
+  $('#progress').textContent = '';
+  $('#update').showModal();
+}
+$('#later').onclick = () => $('#update').close();
+$('#now').onclick = async () => {
+  $('#now').disabled = $('#later').disabled = true;
+  $('#progress').textContent = 'Updating. The app restarts by itself…';
+  try {
+    await api('update', 'POST');
+    await new Promise(r => setTimeout(r, 4000));
+    for (let i = 0; i < 60; i++) {
+      if (await fetch('/health').then(r => r.ok, () => false)) return location.reload();
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    throw new Error('Close the window and open Subject Agent again.');
+  } catch (err) {
+    $('#progress').textContent = err.message;
+    $('#now').disabled = $('#later').disabled = false;
+  }
+};
+lookForUpdate();
+setInterval(lookForUpdate, 30 * 60 * 1000);
