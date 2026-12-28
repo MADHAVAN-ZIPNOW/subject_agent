@@ -94,7 +94,7 @@ async function refreshSessions() {
   const list = await api('sessions').catch(() => []);
   $('#sessions').replaceChildren(...list.map(s => el('div', { className: 'session ' + s.status.replace(' ', '-') },
     el('span', { className: 'dot' }), el('strong', {}, s.agent), el('span', {}, s.status),
-    el('small', { title: s.log.map(l => `${l.who}: ${l.text}`).join('\n') }, s.detail || s.log.at(-1)?.text || ''),
+    el('small', { title: s.log.map(l => `${l.who}: ${l.text}`).join('\n') }, s.status === 'in meeting' ? [s.detail, s.log.at(-1)?.text].filter(Boolean).join(' · ') : s.detail),
     el('button', { onclick: async () => { await api('sessions/' + s.id, 'DELETE'); refreshSessions(); } }, ['left', 'failed'].includes(s.status) ? 'Clear' : 'Remove'))));
 }
 

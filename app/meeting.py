@@ -25,28 +25,34 @@ class Session:
     def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = False):
         self.id, self.agent, self.link, self.only_when_named, self.headless = sid, agent, link, only_when_named, headless
         self.status, self.detail, self.log = "starting", "", []
+        self.hearing = "no meeting sound has reached the agent yet"
         self._heard: asyncio.Queue[str] = asyncio.Queue()
         self._stop = asyncio.Event()
         self.task = asyncio.create_task(self._run())
 
     def view(self) -> dict:
         return {"id": self.id, "agent": self.agent["name"], "agentId": self.agent["id"], "status": self.status,
-                "detail": self.detail, "log": self.log[-30:]}
+                "detail": self.detail or (self.hearing if self.status == "in meeting" else ""), "log": self.log[-30:]}
 
     def stop(self):
         self._stop.set()
+
+    def _stats(self, streams: int, peak: float):
+        self.hearing = f"listening: {streams} audio stream(s), loudest level {peak:.3f}"
+        log.warning("hearing %s: %s streams, peak %.3f", self.agent["name"], streams, peak)
 
     async def _run(self):
         try:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(channel="msedge", headless=self.headless, args=[
-                    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+                    "--use-fake-ui-for-media-stream", "--mute-audio",  # never play the meeting out of this PC's speakers "--use-fake-device-for-media-stream",
                     "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling"])
                 try:
                     context = await browser.new_context(permissions=["microphone"], bypass_csp=True)
                     await context.add_init_script(path=str(BRIDGE))
                     page = await context.new_page()
                     await page.expose_function("agentHeard", self._heard.put_nowait)
+                    await page.expose_function("agentStats", self._stats)
                     page.on("close", lambda _: self._stop.set())
                     await page.goto(self.link, wait_until="domcontentloaded", timeout=60_000)
                     await self._join(page)

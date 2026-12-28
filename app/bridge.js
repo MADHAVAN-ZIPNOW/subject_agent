@@ -1,7 +1,20 @@
 // Runs inside the meeting page before Teams does: the agent's "microphone" is our own audio stream,
 // and whatever the other people say is cut into utterances and handed to Python.
 (() => {
-  let ctx, mouth, ears, listenAgain, speaking = false;
+  let ctx, mouth, ears, listenAgain, speaking = false, streams = 0, peak = 0;
+  const own = new WeakSet(), seen = new WeakSet();
+  // Listen to every audio track that is not our own voice, however the page receives it.
+  function listen(track) {
+    if (track.kind !== 'audio' || own.has(track) || seen.has(track)) return;
+    seen.add(track); streams++;
+    setup(); ctx.resume();
+    const stream = new MediaStream([track]);
+    // Chrome only feeds remote audio into Web Audio once a media element is playing it.
+    const sink = new Audio(); sink.muted = true; sink.srcObject = stream; sink.play().catch(() => {});
+    ctx.createMediaStreamSource(stream).connect(ears);
+  }
+  // Tells the app whether any meeting sound is arriving.
+  setInterval(() => { if (streams) window.agentStats?.(streams, peak); peak = 0; }, 5000);
   function setup() {
     if (ctx) return;
     ctx = new AudioContext({ sampleRate: 48000 });
@@ -12,7 +25,9 @@
     let chunks = [], quiet = 0, voiced = 0, before = [];
     ears.onaudioprocess = e => {
       const data = new Float32Array(e.inputBuffer.getChannelData(0));
-      const loud = Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length) > 0.012;
+      const level = Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);
+      peak = Math.max(peak, level);
+      const loud = level > 0.012;
       const seconds = data.length / ctx.sampleRate;
       if (speaking) { chunks = []; voiced = quiet = 0; return; }
       if (!chunks.length && !loud) { before = [data]; return; }
@@ -67,25 +82,26 @@
     if (constraints?.video) tracks.push(...picture().getVideoTracks().map(t => t.clone()));
     if (constraints?.audio) {
       setup(); await ctx.resume();
-      tracks.push(...mouth.stream.getAudioTracks().map(t => t.clone()));
+      tracks.push(...mouth.stream.getAudioTracks().map(t => { const copy = t.clone(); own.add(copy); return copy; }));
     }
     return tracks.length ? new MediaStream(tracks) : original(constraints);
   };
 
   const Peer = window.RTCPeerConnection;
-  window.RTCPeerConnection = class extends Peer {
+  window.RTCPeerConnection = window.webkitRTCPeerConnection = class extends Peer {
     constructor(...args) {
       super(...args);
-      this.addEventListener('track', event => {
-        if (event.track.kind !== 'audio') return;
-        setup(); ctx.resume();
-        const stream = new MediaStream([event.track]);
-        // Chrome only feeds remote audio into Web Audio once a media element is playing it.
-        const sink = new Audio(); sink.muted = true; sink.srcObject = stream; sink.play().catch(() => {});
-        ctx.createMediaStreamSource(stream).connect(ears);
-      });
+      this.addEventListener('track', event => listen(event.track));
     }
   };
+  const source = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+  Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+    ...source,
+    set(value) {
+      source.set.call(this, value);
+      if (value instanceof MediaStream) value.getAudioTracks().forEach(listen);
+    },
+  });
 
   window.agentSpeak = async base64 => {
     setup(); await ctx.resume();
