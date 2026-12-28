@@ -42,11 +42,34 @@
     return btoa(text);
   }
 
+  // The agent's "camera": a slowly breathing orb instead of the browser's green test pattern.
+  let camera;
+  function picture() {
+    if (camera) return camera;
+    const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+    const g = canvas.getContext('2d');
+    const draw = () => {
+      const r = 84 + 5 * Math.sin(Date.now() / 700);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 640, 360);
+      const fill = g.createRadialGradient(290, 120, 10, 320, 160, r);
+      fill.addColorStop(0, '#c9a46a'); fill.addColorStop(0.55, '#9e1b32'); fill.addColorStop(1, '#121110');
+      g.fillStyle = fill; g.beginPath(); g.arc(320, 160, r, 0, 7); g.fill();
+      g.fillStyle = '#fff'; g.font = '700 46px Segoe UI, sans-serif'; g.textAlign = 'center'; g.fillText('AI', 320, 177);
+      g.fillStyle = '#121110'; g.font = '600 24px Segoe UI, sans-serif'; g.fillText('AI research agent', 320, 312);
+    };
+    draw(); setInterval(draw, 100);
+    return (camera = canvas.captureStream(10));
+  }
+
   const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async constraints => {
-    if (!constraints?.audio) return original(constraints);
-    setup(); await ctx.resume();
-    return new MediaStream(mouth.stream.getAudioTracks().map(t => t.clone()));
+    const tracks = [];
+    if (constraints?.video) tracks.push(...picture().getVideoTracks().map(t => t.clone()));
+    if (constraints?.audio) {
+      setup(); await ctx.resume();
+      tracks.push(...mouth.stream.getAudioTracks().map(t => t.clone()));
+    }
+    return tracks.length ? new MediaStream(tracks) : original(constraints);
   };
 
   const Peer = window.RTCPeerConnection;
