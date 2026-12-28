@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import auth, brain, update
+from app import auth, brain, update as updater
 
 # On a hosting service: chat only, behind Microsoft sign-in. Meetings need a browser on your own PC.
 CLOUD = bool(os.getenv("RENDER") or os.getenv("CLOUD"))
@@ -205,20 +205,20 @@ async def say(body: SayIn):
 
 @app.get("/api/update")
 def update_check():
-    return {"available": False} if CLOUD else update.check()
+    return {"available": False} if CLOUD else updater.check()
 
 
 @app.post("/api/update")
 def update_apply():
-    if CLOUD or not update.check()["available"]:
+    if CLOUD or not updater.check()["available"]:
         raise HTTPException(400, "There is no update to install.")
     if any(not s.task.done() for s in sessions.values()):
         raise HTTPException(409, "An agent is in a meeting. Press Leave meeting first, then update.")
     try:
-        update.apply()
+        updater.apply()
     except Exception as e:  # noqa: BLE001 - shown in the update window
         raise HTTPException(500, f"Update failed: {str(e)[:200]}")
-    update.restart_soon()
+    updater.restart_soon()
     return {}
 
 
