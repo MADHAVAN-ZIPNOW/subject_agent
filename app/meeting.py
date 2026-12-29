@@ -104,7 +104,15 @@ class Session:
                     page.on("close", lambda _: self._stop.set())
                     await page.goto(web_link(self.link), wait_until="domcontentloaded", timeout=60_000)
                     await self._join(page)
-                    await self._converse(page)
+                    # Leave must work at once, even while the agent is talking, listening or thinking.
+                    talking = asyncio.create_task(self._converse(page))
+                    stopping = asyncio.create_task(self._stop.wait())
+                    await asyncio.wait({talking, stopping}, return_when=asyncio.FIRST_COMPLETED)
+                    stopping.cancel()
+                    if talking.done():
+                        talking.result()  # show why it ended, if it failed
+                    else:
+                        talking.cancel()
                     # hang up properly, so the agent disappears from the meeting at once
                     with contextlib.suppress(Exception):
                         await page.locator(HANGUP).first.click(timeout=3000)

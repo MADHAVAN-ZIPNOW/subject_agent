@@ -259,7 +259,9 @@ async def leave(sid: str):
         del sessions[sid]
     else:
         session.stop()
-        if session.status != "in meeting":
+        if session.status == "in meeting":
+            session.status = "leaving"  # shown at once, while it hangs up
+        else:
             session.task.cancel()
             await asyncio.gather(session.task, return_exceptions=True)
             del sessions[sid]
