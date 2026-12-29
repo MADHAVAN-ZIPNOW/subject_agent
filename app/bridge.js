@@ -45,7 +45,7 @@
         voiced = talkedOver; quiet = 0; talkedOver = 0;
         return;
       }
-      if (!chunks.length && !loud) { before = [data]; return; }
+      if (!chunks.length && !loud) { before = [...before, data].slice(-4); return; }
       if (!chunks.length) chunks = [...before];
       chunks.push(data);
       if (loud) { voiced += seconds; quiet = 0; } else quiet += seconds;
@@ -66,7 +66,12 @@
     view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
     view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
     tag(36, 'data'); view.setUint32(40, n * 2, true);
-    for (let i = 0; i < n; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, all[Math.floor(i * step)])) * 32767, true);
+    for (let i = 0; i < n; i++) {
+      const from = Math.floor(i * step), to = Math.max(from + 1, Math.floor((i + 1) * step));
+      let sum = 0;
+      for (let k = from; k < to; k++) sum += all[k];
+      view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sum / (to - from))) * 32767, true);
+    }
     let text = ''; const bytes = new Uint8Array(view.buffer);
     for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
     return btoa(text);

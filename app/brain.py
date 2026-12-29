@@ -144,11 +144,11 @@ def load_ears():
             _whisper = WhisperModel(os.getenv("WHISPER_MODEL", "base.en"), device="cpu", compute_type="int8")
 
 
-def _transcribe(wav: bytes, context: str = "") -> str:
+def _transcribe(wav: bytes, context: str = "", name: str = "") -> str:
     load_ears()
-    segments, _ = _whisper.transcribe(io.BytesIO(wav), beam_size=1, language="en", initial_prompt=context or None)  # the meeting page already cuts speech from silence
-    return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
+    segments, _ = _whisper.transcribe(io.BytesIO(wav), beam_size=5, language="en", initial_prompt=context or None, hotwords=name or None)  # the meeting page already cuts speech from silence
+    return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.compression_ratio < 2.4).strip()  # drops "5.5.5.5" noise
 
 
-async def hear(wav: bytes, context: str = "") -> str:
-    return await asyncio.to_thread(_transcribe, wav, context)
+async def hear(wav: bytes, context: str = "", name: str = "") -> str:
+    return await asyncio.to_thread(_transcribe, wav, context, name)

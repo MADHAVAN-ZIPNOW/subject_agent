@@ -183,7 +183,8 @@ class Session:
                     task.cancel()
                 if stopping in done:
                     return
-                text = await brain.hear(base64.b64decode(next_up.result()), f"Talking with {self.agent['name']} about {self.agent['subject']}.")
+                text = await brain.hear(base64.b64decode(next_up.result()), f"Talking with {self.agent['name']} about {self.agent['subject']}.",
+                                        self.agent["name"].split()[-1])
                 if len(text) < 3:
                     continue
                 self.log.append({"who": "Meeting", "text": text})

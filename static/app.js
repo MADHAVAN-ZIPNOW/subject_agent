@@ -116,7 +116,7 @@ async function refreshSessions() {
         el('div', { className: 'link' },
           el('a', { href: s.link, target: '_blank', rel: 'noopener', title: s.link }, s.link),
           el('button', { onclick: e => { navigator.clipboard.writeText(s.link); e.target.textContent = 'Copied'; } }, 'Copy')),
-        el('small', { title: s.log.map(l => `${l.who}: ${l.text}`).join('\n') }, s.status === 'in meeting' ? [s.detail, s.log.at(-1)?.text].filter(Boolean).join(' · ') : s.detail)),
+        el('small', { title: s.log.map(l => `${l.who}: ${l.text}`).join('\n') }, s.status !== 'in meeting' ? s.detail : s.log.at(-1)?.who === 'Meeting' ? `Heard: “${s.log.at(-1).text}”` : s.log.at(-1)?.text || s.detail)),
       el('button', { className: over ? '' : 'leave', disabled: s.status === 'leaving', onclick: async e => {
         e.target.disabled = true;
         e.target.textContent = 'Leaving…';
