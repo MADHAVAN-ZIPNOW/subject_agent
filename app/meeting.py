@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import re
 from difflib import SequenceMatcher
@@ -37,6 +38,14 @@ def web_link(link: str) -> str:
     if url.hostname not in TEAMS_HOSTS:
         return link
     query = dict(parse_qsl(url.query, keep_blank_values=True))
+    short = re.fullmatch(r"/meet/(\d+)", url.path)
+    if short and url.hostname != "teams.live.com" and query.get("p"):
+        # The page Teams itself ends up on after two redirects; opening it directly halves the wait to join.
+        anon = {"anon": "true", "lightExperience": "true"}
+        meeting = f"https://{url.netloc}{url.path}?{urlencode({'p': query['p'], **anon})}"
+        coords = json.dumps({"meetingUrl": meeting, "meetingCode": short[1], "passcode": query["p"]}, separators=(",", ":"))
+        return f"https://{url.netloc}/light-meetings/launch?" + urlencode(
+            {"p": query["p"], **anon, "agent": "web", "coords": base64.b64encode(coords.encode()).decode()})
     if url.hostname != "teams.live.com" and url.path.startswith(("/l/meetup-join/", "/meet/")):
         query["anon"] = "true"
         return f"https://{url.netloc}/v2/?meetingjoin=true#{url.path}?{urlencode(query)}"
