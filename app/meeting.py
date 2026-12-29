@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import re
+import time
 from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -30,6 +31,15 @@ def named(text: str, name: str) -> bool:
     """Was the agent called? Speech recognition often bends names (Arya, Aria, area), so near matches count."""
     key = name.split()[-1].lower()
     return any(SequenceMatcher(None, word, key).ratio() >= 0.7 for word in re.findall(r"[a-z]+", text.lower()))
+
+
+FOLLOW_UP = 30  # seconds after the agent speaks in which a question to "you" needs no name
+ASKING = re.compile(r"\?|\b(you|your|tell|explain|what|why|how|when|where|which|who|can|could)\b", re.IGNORECASE)
+
+
+def meant_for(text: str, name: str, seconds_since_agent_spoke: float) -> bool:
+    """With "answer only when named" on: the name, or a question straight after the agent's own words."""
+    return named(text, name) or (seconds_since_agent_spoke < FOLLOW_UP and bool(ASKING.search(text)))
 
 
 def web_link(link: str) -> str:
@@ -64,6 +74,7 @@ class Session:
         self.status, self.detail, self.log = "starting", "", []
         self.hearing = "no meeting sound has reached the agent yet"
         self._interrupted = False
+        self._spoke = 0.0
         self._heard: asyncio.Queue[str] = asyncio.Queue()
         self._stop = asyncio.Event()
         self.task = asyncio.create_task(self._run())
@@ -165,6 +176,7 @@ class Session:
         finally:
             ready.put_nowait(None)
             await player
+            self._spoke = time.monotonic()
 
     async def _converse(self, page):
         async def only(text):
@@ -172,7 +184,7 @@ class Session:
 
         async with brain.Mind(self.agent) as mind:
             hello = (f"Hello, {self.agent['name']} here. "
-                     + (f"Say my name, {self.agent['name'].split()[-1]}, when you want me." if self.only_when_named else "What shall we dig into?"))
+                     + (f"Ask me anything, or say my name, {self.agent['name'].split()[-1]}, to call me." if self.only_when_named else "What shall we dig into?"))
             await self._say(page, only(hello))
             unasked: list[str] = []  # what was said without naming the agent, kept as context for its next answer
             while not self._stop.is_set():
@@ -189,7 +201,7 @@ class Session:
                     continue
                 self.log.append({"who": "Meeting", "text": text})
                 unasked = (unasked + [text])[-20:]
-                if self.only_when_named and not named(text, self.agent["name"]):
+                if self.only_when_named and not meant_for(text, self.agent["name"], time.monotonic() - self._spoke):
                     continue
                 heard, unasked = "\n".join(unasked), []
                 try:
