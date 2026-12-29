@@ -123,12 +123,13 @@
     },
   });
 
-  window.agentSpeak = async base64 => {
+  window.agentSpeak = async (base64, aside) => {
     setup(); await ctx.resume();
     const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
     const source = ctx.createBufferSource();
     source.buffer = await ctx.decodeAudioData(bytes.buffer);
     source.connect(mouth);
+    if (aside) return new Promise(done => { source.onended = done; source.start(); });
     clearTimeout(listenAgain);
     talkedOver = 0;
     playing = source;

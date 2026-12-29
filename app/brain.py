@@ -25,7 +25,7 @@ VOICES = {"en-US-AndrewNeural": "Andrew (US)", "en-US-AvaNeural": "Ava (US)", "e
           "en-GB-RyanNeural": "Ryan (UK)", "en-GB-SoniaNeural": "Sonia (UK)"}
 
 
-def persona(agent: dict, spoken: bool) -> str:
+def persona(agent: dict, spoken: bool, speaker: str = "") -> str:
     text = f"""You are {agent['name']}, an AI research colleague with PhD-level mastery of {agent['subject']}.
 Engage at the depth of a serious researcher: first principles, derivations, assumptions, the state of the field, weaknesses in
 arguments, and open problems. When asked for something new (an algorithm, a proof strategy, an experiment), design it: state the
@@ -41,16 +41,21 @@ You are an AI, and say so if asked."""
         text += ("\n\nYou are speaking aloud in a live meeting, like a thoughtful colleague who listens more than talks. "
                  "Reply in one or two short sentences, under 35 words. Only when asked to explain, go deeper or walk through "
                  "something may you use up to 90 words. No lists, markdown or symbols; say formulas in words. Answer what was "
-                 "asked and stop: no preamble and no string of follow-up questions. If you did not catch it, just say so briefly.")
+                 "asked and stop: no long preamble and no string of follow-up questions.\n"
+                 "Talk the way a person talks: contractions, and natural openings such as \'Sure\', \'Good question\' or \'Right, so\'. "
+                 "Always say something back, even if it is only a short acknowledgement. If you did not catch it, say sorry and ask "
+                 "them to say it again.")
+        if speaker:
+            text += f"\nYou are mostly talking with {speaker}. Use their name now and then, not in every reply."
     return text
 
 
 class Mind:
     """One Claude process kept running for a whole meeting, handing over each sentence as soon as it is written."""
 
-    def __init__(self, agent: dict):
+    def __init__(self, agent: dict, speaker: str = ""):
         self._client = ClaudeSDKClient(ClaudeAgentOptions(
-            system_prompt=persona(agent, spoken=True), model=agent["model"], tools=[], allowed_tools=[], setting_sources=[],
+            system_prompt=persona(agent, spoken=True, speaker=speaker), model=agent["model"], tools=[], allowed_tools=[], setting_sources=[],
             thinking={"type": "disabled"}, include_partial_messages=True, env={"ANTHROPIC_API_KEY": ""}))
 
     async def __aenter__(self):

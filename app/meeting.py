@@ -69,7 +69,9 @@ def guest_name(name: str) -> str:
 
 
 class Session:
-    def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = True):
+    def __init__(self, sid: str, agent: dict, link: str, only_when_named: bool, headless: bool = True, speaker: str = ""):
+        self.speaker = re.sub(r"[^\w .'-]", "", speaker).strip()
+        self._sorry = None
         self.id, self.agent, self.link, self.only_when_named, self.headless = sid, agent, link, only_when_named, headless
         self.status, self.detail, self.log = "starting", "", []
         self.hearing = "no meeting sound has reached the agent yet"
@@ -176,13 +178,21 @@ class Session:
         finally:
             ready.put_nowait(None)
             await player
+            if self._interrupted and self._sorry:
+                # said aside: the ears stay open, so what the other person is saying is not lost
+                try:
+                    await page.evaluate("a => window.agentSpeak(a, true)", base64.b64encode(await self._sorry).decode())
+                except Exception as e:  # noqa: BLE001
+                    log.warning("could not apologise: %s", e)
             self._spoke = time.monotonic()
 
     async def _converse(self, page):
         async def only(text):
             yield text
 
-        async with brain.Mind(self.agent) as mind:
+        to = f", {self.speaker}" if self.speaker else ""
+        self._sorry = asyncio.create_task(brain.speak(f"Sorry{to}, please go ahead.", self.agent["voice"]))  # ready before needed
+        async with brain.Mind(self.agent, self.speaker) as mind:
             hello = (f"Hello, {self.agent['name']} here. "
                      + (f"Ask me anything, or say my name, {self.agent['name'].split()[-1]}, to call me." if self.only_when_named else "What shall we dig into?"))
             await self._say(page, only(hello))

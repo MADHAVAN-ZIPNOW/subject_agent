@@ -26,7 +26,10 @@
       <form id="join">
         <select name="agent_id" aria-label="Agent"></select>
         <input name="link" type="url" required placeholder="Paste the Teams meeting link">
-        <label class="check"><input type="checkbox" name="only_when_named" checked> Answer only when named</label>
+        <div class="extra">
+          <input name="speaker" maxlength="40" placeholder="Your name" aria-label="Your name, for the agent to use">
+          <label class="check"><input type="checkbox" name="only_when_named"> Stay quiet until named (busy meetings)</label>
+        </div>
         <button class="primary">Send to meeting</button>
       </form>
       <p id="error" role="alert"></p>

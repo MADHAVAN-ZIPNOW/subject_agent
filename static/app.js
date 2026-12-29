@@ -126,6 +126,7 @@ async function refreshSessions() {
   }));
 }
 
+if ($('#join')) $('#join').elements.speaker.value = localStorage.getItem('speaker') || '';
 if ($('#join')) $('#join').onsubmit = async e => {
   e.preventDefault();
   const f = e.target.elements, send = e.submitter || e.target.querySelector('.primary');
@@ -133,7 +134,8 @@ if ($('#join')) $('#join').onsubmit = async e => {
   send.disabled = true;
   send.textContent = 'Sending…';
   try {
-    await api('sessions', 'POST', { agent_id: f.agent_id.value, link: f.link.value, only_when_named: f.only_when_named.checked });
+    await api('sessions', 'POST', { agent_id: f.agent_id.value, link: f.link.value, only_when_named: f.only_when_named.checked, speaker: f.speaker.value });
+    localStorage.setItem('speaker', f.speaker.value);
     f.link.value = '';
     await refreshSessions();
   } catch (err) { $('#error').textContent = err.message; }

@@ -70,7 +70,8 @@ class ChatIn(BaseModel):
 class JoinIn(BaseModel):
     agent_id: str
     link: str = Field(max_length=2000)
-    only_when_named: bool = True
+    only_when_named: bool = False
+    speaker: str = Field("", max_length=40)
 
 
 class SayIn(BaseModel):
@@ -245,7 +246,7 @@ async def join(body: JoinIn):
     others = [s for s in live if s.link == link]
     for other in others:
         other.only_when_named = True
-    session = Session(uuid.uuid4().hex, agent, link, body.only_when_named or bool(others))
+    session = Session(uuid.uuid4().hex, agent, link, body.only_when_named or bool(others), speaker=body.speaker)
     sessions[session.id] = session
     return session.view()
 
